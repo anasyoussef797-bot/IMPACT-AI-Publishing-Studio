@@ -12,6 +12,7 @@ import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { generateColoringOutline, applyRedactionsToImage } from '../utils/imageOutline';
 import { buildTracingSvgMarkup } from '../utils/tracing';
+import { getPrintMetrics } from '../utils/printMetrics';
 
 export default function BookDoneView() {
   const { t, isRtl, uiLanguage } = useTranslation();
@@ -25,6 +26,8 @@ export default function BookDoneView() {
   // Handle direct printer action targeting ONLY book pages
   const handlePrint = async () => {
     const isFullColor = currentBook.metadata.designMode === 'fullcolor';
+    const print = getPrintMetrics(currentBook.metadata);
+    const printPaddingCss = print.fullBleed ? '0' : print.marginMm + 'mm';
     addNotification('info', isFullColor
       ? (isAr ? 'جاري تجهيز طباعة الكتاب الملون...' : 'Preparing full-color book print...')
       : (isAr ? 'جاري تحويل الرسومات إلى أوتلاين أسود وأبيض وتجهيز الطباعة...' : 'Converting images to black & white outlines for print...')
@@ -103,7 +106,7 @@ export default function BookDoneView() {
 
       if (isFullBleed && !showBottomActivity) {
         return `
-          <div class="print-page" dir="${isRtl ? 'rtl' : 'ltr'}" style="padding: 0; margin: 0; width: 210mm; height: 297mm; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; page-break-after: always; page-break-inside: avoid; background: #ffffff;">
+          <div class="print-page" dir="${isRtl ? 'rtl' : 'ltr'}" style="padding: 0; margin: 0; width: ${print.widthMm}mm; height: ${print.heightMm}mm; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; page-break-after: always; page-break-inside: avoid; background: #ffffff;">
             ${p.illustrationUrl ? `
               <img 
                 src="${outlineImages[idx] || p.illustrationUrl}" 
@@ -286,7 +289,7 @@ export default function BookDoneView() {
         <title>${currentBook.metadata.title}</title>
         <style>
           @page {
-            size: A4 portrait;
+            size: ${print.widthMm}mm ${print.heightMm}mm;
             margin: 0; /* Prevents browser print header/footer time, URL, date */
           }
           html, body {
@@ -301,9 +304,9 @@ export default function BookDoneView() {
           .print-page {
             page-break-after: always;
             page-break-inside: avoid;
-            width: 210mm;
-            height: 297mm;
-            padding: 10mm 12mm 10mm 12mm;
+            width: ${print.widthMm}mm;
+            height: ${print.heightMm}mm;
+            padding: ${printPaddingCss};
             box-sizing: border-box;
             display: flex;
             flex-direction: column;
@@ -335,6 +338,7 @@ export default function BookDoneView() {
   // Handle PDF file download using jsPDF + html2canvas
   const handleDownloadPdf = async () => {
     const isFullColor = currentBook.metadata.designMode === 'fullcolor';
+    const print = getPrintMetrics(currentBook.metadata);
     setIsGeneratingPdf(true);
     addNotification('info', isFullColor
       ? (isAr ? 'جاري تجهيز وبناء ملف PDF الملون احترافياً...' : 'Generating full-color PDF...')
@@ -360,19 +364,19 @@ export default function BookDoneView() {
       const pdf = new jsPDF({
         orientation: 'p',
         unit: 'mm',
-        format: 'a4'
+        format: [print.widthMm, print.heightMm]
       });
 
       const pdfContainer = document.createElement('div');
       pdfContainer.style.position = 'fixed';
       pdfContainer.style.top = '-9999px';
       pdfContainer.style.left = '-9999px';
-      pdfContainer.style.width = '794px';
+      pdfContainer.style.width = print.pageWpx + 'px';
       pdfContainer.style.background = '#ffffff';
       pdfContainer.dir = isRtl ? 'rtl' : 'ltr';
 
       const coverHtml = `
-        <div class="pdf-page" style="width: 794px; height: 1123px; padding: 50px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; text-align: center; font-family: sans-serif; background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #ffffff;">
+        <div class="pdf-page" style="width: ${print.pageWpx}px; height: ${print.pageHpx}px; padding: ${print.marginPx + 8}px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; text-align: center; font-family: sans-serif; background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #ffffff;">
           <div style="display: flex; justify-content: space-between; align-items: flex-start; width: 100%; margin-top: 20px;">
             <p style="font-size: 16px; letter-spacing: 2px; color: #38bdf8; text-transform: uppercase;">${currentBook.metadata.platformName || 'IMPACT HUB EGYPT'}</p>
             ${currentBook.metadata.nurseryLogoUrl ? `
@@ -408,7 +412,7 @@ export default function BookDoneView() {
 
         if (isFullBleed && !showBottomActivity) {
           return `
-            <div class="pdf-page" style="width: 794px; height: 1123px; padding: 0; margin: 0; position: relative; box-sizing: border-box; display: flex; align-items: center; justify-content: center; background: #ffffff; overflow: hidden;">
+            <div class="pdf-page" style="width: ${print.pageWpx}px; height: ${print.pageHpx}px; padding: 0; margin: 0; position: relative; box-sizing: border-box; display: flex; align-items: center; justify-content: center; background: #ffffff; overflow: hidden;">
               ${p.illustrationUrl ? `
                 <img 
                   src="${outlineImages[idx] || p.illustrationUrl}" 
@@ -451,7 +455,7 @@ export default function BookDoneView() {
         }
 
         return `
-        <div class="pdf-page" style="width: 794px; height: 1123px; padding: 40px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; text-align: center; font-family: sans-serif; background: #ffffff; color: #0f172a; ${p.showPageFrame ? 'border: 1px solid #e2e8f0;' : ''}">
+        <div class="pdf-page" style="width: ${print.pageWpx}px; height: ${print.pageHpx}px; padding: ${print.marginPx}px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; text-align: center; font-family: sans-serif; background: #ffffff; color: #0f172a; ${p.showPageFrame ? 'border: 1px solid #e2e8f0;' : ''}">
           
           <!-- Header Area -->
           <div style="display: flex; justify-content: space-between; align-items: flex-start; ${p.showPageFrame ? 'border-bottom: 2px solid #e2e8f0;' : ''} padding-bottom: 6px; min-height: ${isFullColor || p.showColorGuide === false ? '70px' : '130px'};">
@@ -643,8 +647,8 @@ export default function BookDoneView() {
         });
         const imgData = canvas.toDataURL('image/jpeg', 0.95);
 
-        if (i > 0) pdf.addPage('a4', 'p');
-        pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
+        if (i > 0) pdf.addPage([print.widthMm, print.heightMm], 'p');
+        pdf.addImage(imgData, 'JPEG', 0, 0, print.widthMm, print.heightMm);
       }
 
       document.body.removeChild(pdfContainer);

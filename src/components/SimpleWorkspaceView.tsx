@@ -1904,6 +1904,48 @@ export default function SimpleWorkspaceView() {
                             className="w-4 h-4 text-brand-600 rounded focus:ring-brand-500 border-slate-300"
                           />
                         </label>
+
+                        {/* Book-level print margin and full bleed */}
+                        <div className="pt-2 border-t border-indigo-100 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                              <Sliders className="w-3.5 h-3.5 text-indigo-600" />
+                              {isAr ? 'هامش الطباعة (مم)' : 'Print margin (mm)'}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={25}
+                              step={1}
+                              value={currentBook.metadata.printMarginMm ?? 12}
+                              onChange={(e) =>
+                                updateBookMetadata({
+                                  printMarginMm: Math.max(0, Math.min(25, Number(e.target.value) || 0))
+                                })
+                              }
+                              className="w-20 px-2 py-1 border border-slate-200 rounded-lg text-xs font-bold text-center bg-slate-50"
+                            />
+                          </div>
+
+                          <label className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100/80 cursor-pointer transition">
+                            <span className="text-xs font-bold text-slate-700 text-right flex items-center gap-1.5">
+                              <Maximize2 className="w-3.5 h-3.5 text-indigo-600" />
+                              {isAr ? 'طباعة من الحافة إلى الحافة (Full Bleed)' : 'Full bleed (trim to edge)'}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={!!currentBook.metadata.fullBleed}
+                              onChange={(e) => updateBookMetadata({ fullBleed: e.target.checked })}
+                              className="w-4 h-4 text-brand-600 rounded focus:ring-brand-500 border-slate-300"
+                            />
+                          </label>
+
+                          <p className="text-[10px] text-slate-500 text-right leading-relaxed">
+                            {isAr
+                              ? 'مقاس الورق من إعدادات الكتاب، ويُطبَّق الهامش والـ Full Bleed على تصدير PDF والطباعة. الـ Full Bleed يجعل الرسمة تصل إلى حافة الورقة بدون هوامش.'
+                              : 'Paper size comes from book settings; margin and full bleed apply to PDF export and printing.'}
+                          </p>
+                        </div>
                       </div>
                     </div>
 

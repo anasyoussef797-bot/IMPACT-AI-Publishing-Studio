@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import { Book, WorkflowStage, BookMetadata, Chapter, Page, Asset, QualityReport, BookType, BookLanguage, RedactionBlock } from '../types';
 import { createDefaultActivityWorksheet, createDefaultTextPageProps } from '../utils/defaultActivityTemplates';
+import { loadWorkspace, saveWorkspace } from '../utils/bookStorage';
 
 interface PublishingState {
   currentBook: Book | null;
@@ -1722,4 +1723,50 @@ export const usePublishingStore = create<PublishingState>((set, get) => ({
     }
   }
 }));
+
+// ---------------------------------------------------------------------------
+// Workspace autosave: persist books and the open book to IndexedDB, and
+// restore them on load so a refresh never loses the user's work.
+// ---------------------------------------------------------------------------
+if (typeof window !== 'undefined') {
+  let isHydrated = false;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleWorkspaceSave = () => {
+    if (!isHydrated) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const state = usePublishingStore.getState();
+      void saveWorkspace({
+        booksList: state.booksList,
+        currentBookId: state.currentBook ? state.currentBook.id : null,
+        savedAt: Date.now()
+      });
+    }, 800);
+  };
+
+  usePublishingStore.subscribe((state, previous) => {
+    if (state.booksList !== previous.booksList || state.currentBook !== previous.currentBook) {
+      scheduleWorkspaceSave();
+    }
+  });
+
+  loadWorkspace()
+    .then((saved) => {
+      if (saved && Array.isArray(saved.booksList) && saved.booksList.length > 0) {
+        const restored =
+          saved.booksList.find((book) => book.id === saved.currentBookId) ||
+          saved.booksList[0] ||
+          null;
+        usePublishingStore.setState({ booksList: saved.booksList, currentBook: restored });
+      }
+    })
+    .catch(() => {
+      /* start from the defaults */
+    })
+    .finally(() => {
+      isHydrated = true;
+    });
+}
+
 
