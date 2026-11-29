@@ -21,6 +21,8 @@ import { ActivityWorksheetEditor } from './ActivityWorksheetEditor';
 import { TextPageEditor } from './TextPageEditor';
 import { ImageCropAndRemoveBgModal } from './ImageCropAndRemoveBgModal';
 import RedactionOverlayLayer from './RedactionOverlayLayer';
+import { generateLineArt, OutlineMode } from '../utils/imageOutline';
+import { TracingRow } from './TracingRow';
 
 export default function SimpleWorkspaceView() {
   const { t, isRtl, uiLanguage } = useTranslation();
@@ -160,6 +162,7 @@ export default function SimpleWorkspaceView() {
   const [isProcessingOutline, setIsProcessingOutline] = useState(false);
   const [outlineThreshold, setOutlineThreshold] = useState(40);
   const [useSmartOutline, setUseSmartOutline] = useState(true);
+  const [outlineMode, setOutlineMode] = useState<OutlineMode>('clean');
   
   // Color guide & page frame options
   const [showColorGuide, setShowColorGuide] = useState<boolean>(true);
@@ -249,6 +252,7 @@ export default function SimpleWorkspaceView() {
       setExtraTextBgCard(activePage.extraTextBgCard || false);
       
       setOutlineThreshold(activePage.outlineThreshold ?? 40);
+      setOutlineMode((activePage.outlineMode as OutlineMode) || 'clean');
       setShowColorGuide(activePage.showColorGuide ?? true);
       setColorGuideSize(activePage.colorGuideSize ?? 'medium');
       setColorGuidePosition(activePage.colorGuidePosition ?? 'top-right');
@@ -540,7 +544,9 @@ export default function SimpleWorkspaceView() {
           console.warn('Color extraction warning:', colorErr);
         }
 
-        if (!useSmartOutline) {
+        // Line-art conversion is shared with the print/PDF export so the sheet on screen
+        // and the sheet on paper always match.
+        if (!useSmartOutline || outlineMode === 'none') {
           if (isMounted) {
             setOutlineDataUrl(null);
             setIsProcessingOutline(false);
@@ -548,109 +554,21 @@ export default function SimpleWorkspaceView() {
           return;
         }
 
-        // SMART OUTLINE EXTRACTOR (3-Pass Gaussian + Sobel + Despeckle & Gap Closure)
-        // Grayscale conversion
-        const gray = new Uint8ClampedArray(w * h);
-        for (let i = 0; i < len; i += 4) {
-          gray[i / 4] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-        }
-
-        // Pass 1: 3x3 Weighted Gaussian Smoothing (eliminates speckle noise/dots)
-        const smoothed = new Uint8ClampedArray(w * h);
-        for (let y = 1; y < h - 1; y++) {
-          for (let x = 1; x < w - 1; x++) {
-            const idx = y * w + x;
-            const sum = 
-              gray[(y - 1) * w + (x - 1)] + 2 * gray[(y - 1) * w + x] + gray[(y - 1) * w + (x + 1)] +
-              2 * gray[y * w + (x - 1)] + 4 * gray[idx] + 2 * gray[y * w + (x + 1)] +
-              gray[(y + 1) * w + (x - 1)] + 2 * gray[(y + 1) * w + x] + gray[(y + 1) * w + (x + 1)];
-            smoothed[idx] = sum / 16;
-          }
-        }
-
-        // Pass 2: Sobel Edge Magnitude Calculation
-        const edgeBinary = new Uint8ClampedArray(w * h);
-        for (let y = 1; y < h - 1; y++) {
-          for (let x = 1; x < w - 1; x++) {
-            const idx = y * w + x;
-            const val = smoothed[idx];
-
-            if (val < 75) {
-              edgeBinary[idx] = 1; // Pure black stroke
-              continue;
-            }
-            if (val > 215) {
-              edgeBinary[idx] = 0; // Pure white background
-              continue;
-            }
-
-            const gx = 
-              -1 * smoothed[(y - 1) * w + (x - 1)] + 1 * smoothed[(y - 1) * w + (x + 1)] +
-              -2 * smoothed[y * w + (x - 1)] + 2 * smoothed[y * w + (x + 1)] +
-              -1 * smoothed[(y + 1) * w + (x - 1)] + 1 * smoothed[(y + 1) * w + (x + 1)];
-
-            const gy = 
-              -1 * smoothed[(y - 1) * w + (x - 1)] - 2 * smoothed[(y - 1) * w + x] - 1 * smoothed[(y - 1) * w + (x + 1)] +
-              1 * smoothed[(y + 1) * w + (x - 1)] + 2 * smoothed[(y + 1) * w + x] + 1 * smoothed[(y + 1) * w + (x + 1)];
-
-            const grad = Math.sqrt(gx * gx + gy * gy);
-            edgeBinary[idx] = grad > (outlineThreshold * 1.6) ? 1 : 0;
-          }
-        }
-
-        // Pass 3: Despeckle (Remove isolated dots) + Gap Closure (Seal open lines)
-        const output = ctx.createImageData(w, h);
-        const outData = output.data;
-
-        for (let y = 1; y < h - 1; y++) {
-          for (let x = 1; x < w - 1; x++) {
-            const idx = y * w + x;
-            const val = edgeBinary[idx];
-
-            let neighbors = 0;
-            for (let dy = -1; dy <= 1; dy++) {
-              for (let dx = -1; dx <= 1; dx++) {
-                if (dx === 0 && dy === 0) continue;
-                if (edgeBinary[(y + dy) * w + (x + dx)] === 1) neighbors++;
-              }
-            }
-
-            let isLine = false;
-            if (val === 1) {
-              isLine = neighbors >= 2; // Removes single isolated dot specks
-            } else {
-              isLine = neighbors >= 5; // Closes small open gaps
-            }
-
-            const color = isLine ? 0 : 255;
-            const outIdx = idx * 4;
-            outData[outIdx] = color;
-            outData[outIdx + 1] = color;
-            outData[outIdx + 2] = color;
-            outData[outIdx + 3] = 255;
-          }
-        }
-
-        // Pad borders with white
-        for (let x = 0; x < w; x++) {
-          const topIdx = x * 4;
-          const botIdx = ((h - 1) * w + x) * 4;
-          outData[topIdx] = outData[topIdx+1] = outData[topIdx+2] = 255; outData[topIdx+3] = 255;
-          outData[botIdx] = outData[botIdx+1] = outData[botIdx+2] = 255; outData[botIdx+3] = 255;
-        }
-        for (let y = 0; y < h; y++) {
-          const leftIdx = y * w * 4;
-          const rightIdx = (y * w + w - 1) * 4;
-          outData[leftIdx] = outData[leftIdx+1] = outData[leftIdx+2] = 255; outData[leftIdx+3] = 255;
-          outData[rightIdx] = outData[rightIdx+1] = outData[rightIdx+2] = 255; outData[rightIdx+3] = 255;
-        }
-
-        ctx.putImageData(output, 0, 0);
-        
-        if (isMounted) {
-          setOutlineDataUrl(canvas.toDataURL('image/png'));
-          setIsProcessingOutline(false);
-        }
+        generateLineArt(activePage.illustrationUrl, {
+          mode: outlineMode,
+          threshold: outlineThreshold,
+          redactionBlocks: activePage.redactionBlocks || [],
+        })
+          .then((url) => {
+            if (!isMounted) return;
+            setOutlineDataUrl(url);
+            setIsProcessingOutline(false);
+          })
+          .catch(() => {
+            if (!isMounted) return;
+            setOutlineDataUrl(null);
+            setIsProcessingOutline(false);
+          });
       } catch (e) {
         console.warn('Canvas processing failed (likely CORS). Falling back to CSS filters.', e);
         if (isMounted) {
@@ -1172,9 +1090,10 @@ export default function SimpleWorkspaceView() {
           {activePage ? (
             <div className="bg-slate-950 border border-slate-800 rounded-2xl p-6 relative shadow-2xl flex flex-col items-center justify-center">
               
+              <div className="w-full flex items-start justify-center gap-3">
               {/* Paper bounding container styled with standard cropping rulers */}
               <div 
-                className={`bg-white relative overflow-hidden transition-all duration-300 aspect-[3/4] w-full max-w-[350px] ${
+                className={`bg-white relative overflow-hidden transition-all duration-300 aspect-[3/4] w-full max-w-[350px] shrink-0 ${
                   showPageFrame ? 'rounded-lg border-4 border-slate-200 shadow-2xl' : 'rounded-none border-0 shadow-2xl'
                 }`}
                 style={{
@@ -1206,33 +1125,6 @@ export default function SimpleWorkspaceView() {
                       <span className="absolute bottom-1 right-2 text-[8px] font-mono text-cyan-400/30 select-none">هامش القص (Bleed Limits)</span>
                     </div>
                   </>
-                )}
-
-                {/* TOP-RIGHT MINI COLORED REFERENCE THUMBNAIL (النموذج الملون المصغر في أعلى اليمين) */}
-                {(!isFullColorMode || activePage.layoutType === 'coloring') && showColorGuide && (getPageImages(activePage)[0]?.url || activePage.illustrationUrl) && (
-                  <div 
-                    className={`absolute z-30 flex flex-col items-center bg-white p-1 rounded-xl shadow-md border border-slate-200/90 pointer-events-auto transition-all hover:scale-105 ${
-                      colorGuidePosition === 'top-left' ? 'top-3 left-3' : 'top-3 right-3'
-                    }`}
-                    style={{
-                      width: colorGuideSize === 'small' ? '2.8cm' : colorGuideSize === 'large' ? '4.8cm' : '3.6cm',
-                      maxHeight: '4.8cm'
-                    }}
-                    title={isAr ? 'النموذج الملون المصغر (دليل التلوين)' : 'Miniature Colored Reference Model'}
-                  >
-                    <div className="w-full bg-slate-900 text-amber-300 text-[8px] font-bold text-center py-0.5 rounded-t leading-none flex items-center justify-center gap-1 shadow-2xs shrink-0">
-                      <span>🎨</span>
-                      <span>{isAr ? 'دليل التلوين' : 'Color Guide'}</span>
-                    </div>
-                    <div className="w-full flex-1 flex items-center justify-center overflow-hidden p-0.5 bg-slate-50 rounded-b min-h-0">
-                      <img 
-                        src={getPageImages(activePage)[0]?.url || activePage.illustrationUrl} 
-                        alt="Original Color Guide" 
-                        referrerPolicy="no-referrer"
-                        className="max-w-full max-h-full object-contain rounded"
-                      />
-                    </div>
-                  </div>
                 )}
 
                 {/* Nursery Logo Overlay on canvas */}
@@ -1488,7 +1380,7 @@ export default function SimpleWorkspaceView() {
                           return (
                             <div 
                               key={imgItem.id}
-                              className={`relative max-w-full max-h-full flex items-center justify-center transition-shadow m-2 ${isSelected ? 'ring-2 ring-purple-500/80 ring-offset-2 rounded-lg' : 'hover:ring-1 hover:ring-purple-300 rounded-lg'}`}
+                              className={`group relative max-w-full max-h-full flex items-center justify-center transition-shadow m-2 ${isSelected ? 'ring-2 ring-purple-500/80 ring-offset-2 rounded-lg' : 'hover:ring-1 hover:ring-purple-300 rounded-lg'}`}
                               style={{
                                 transform: `scale(${imgScale / 100}) scale(${imgScaleX / 100}, ${imgScaleY / 100}) translate(${imgOffsetX}px, ${imgOffsetY}px)`,
                                 opacity: imgOp,
@@ -1504,7 +1396,7 @@ export default function SimpleWorkspaceView() {
                                   e.stopPropagation();
                                   handleDeleteImage(imgItem.id);
                                 }}
-                                className="absolute -top-3 -right-3 w-6 h-6 bg-rose-600 hover:bg-rose-700 text-white rounded-full flex items-center justify-center shadow-lg font-bold text-xs z-50 transition-transform hover:scale-110"
+                                className="absolute -top-3 -right-3 w-6 h-6 bg-rose-600 hover:bg-rose-700 text-white rounded-full flex items-center justify-center shadow-lg font-bold text-xs z-50 transition-all hover:scale-110 opacity-0 group-hover:opacity-100 focus:opacity-100"
                                 title={isAr ? 'حذف هذه الصورة (X)' : 'Delete image'}
                               >
                                 <X className="w-3.5 h-3.5" />
@@ -1519,7 +1411,7 @@ export default function SimpleWorkspaceView() {
                                   setCropImageSrc(imgItem.url);
                                   setIsCropModalOpen(true);
                                 }}
-                                className="absolute -top-3 -left-3 px-2 py-0.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-full flex items-center justify-center gap-1 shadow-lg font-bold text-[10px] z-50 transition-transform hover:scale-110"
+                                className="absolute -top-3 -left-3 px-2 py-0.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-full flex items-center justify-center gap-1 shadow-lg font-bold text-[10px] z-50 transition-all hover:scale-110 opacity-0 group-hover:opacity-100 focus:opacity-100"
                                 title={isAr ? 'قص الصورة وتفريغ خلفيتها' : 'Crop & Clean BG'}
                               >
                                 <Scissors className="w-3 h-3" />
@@ -1730,16 +1622,12 @@ export default function SimpleWorkspaceView() {
                             <span className="text-[10px] font-mono font-extrabold text-brand-600 block mb-1 uppercase tracking-wider">
                               {isAr ? '✍️ مستشار تتبع خطوط الحروف (حجم كبير للتلوين والتتبع)' : '✍️ Large Practice Tracing Character'}
                             </span>
-                            <div className="h-14 md:h-16 border-2 border-dashed border-slate-300 rounded-xl bg-white flex items-center justify-center gap-4 md:gap-6 px-2">
-                              <span className="text-3xl md:text-4xl font-display font-black text-slate-400 tracking-[0.2em] line-through select-none">
-                                {activePage.activity.contentData?.character || 'أ'}
-                              </span>
-                              <span className="text-3xl md:text-4xl font-display font-black text-slate-300/60 tracking-[0.2em] line-through select-none">
-                                {activePage.activity.contentData?.character || 'أ'}
-                              </span>
-                              <span className="text-3xl md:text-4xl font-display font-black text-slate-300/30 tracking-[0.2em] line-through select-none">
-                                {activePage.activity.contentData?.character || 'أ'}
-                              </span>
+                            <div className="border-2 border-dashed border-slate-300 rounded-xl bg-white px-2 py-1">
+                              <TracingRow
+                                text={activePage.activity.contentData?.character || 'أ'}
+                                copies={3}
+                                fontSize={72}
+                              />
                             </div>
                           </div>
                         ) : (
@@ -1757,6 +1645,30 @@ export default function SimpleWorkspaceView() {
                   )}
 
                 </div>
+              </div>
+
+              {/* Colour reference sits BESIDE the sheet so it never covers the title or artwork */}
+              {(!isFullColorMode || activePage.layoutType === 'coloring') && showColorGuide && (getPageImages(activePage)[0]?.url || activePage.illustrationUrl) && (
+                <div
+                  className="hidden md:flex flex-col items-center shrink-0 self-start mt-1"
+                  style={{ width: colorGuideSize === 'small' ? '2.6cm' : colorGuideSize === 'large' ? '4.2cm' : '3.2cm' }}
+                  title={isAr ? 'النموذج الملون المصغر (دليل التلوين)' : 'Miniature Colored Reference Model'}
+                >
+                  <div className="w-full bg-slate-900 text-amber-300 text-[9px] font-bold text-center py-1 rounded-t-lg flex items-center justify-center gap-1">
+                    <span>🎨</span>
+                    <span>{isAr ? 'دليل التلوين' : 'Color Guide'}</span>
+                  </div>
+                  <div className="w-full bg-white p-1 rounded-b-lg border border-slate-200 border-t-0">
+                    <img
+                      src={getPageImages(activePage)[0]?.url || activePage.illustrationUrl}
+                      alt="Original Color Guide"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-auto object-contain rounded"
+                    />
+                  </div>
+                  <span className="text-[8px] font-bold text-slate-500 mt-1">{isAr ? 'النموذج الملون' : 'Reference'}</span>
+                </div>
+              )}
               </div>
 
               {/* Float delete page button */}
@@ -2098,6 +2010,39 @@ export default function SimpleWorkspaceView() {
 
                           {useSmartOutline && (
                             <div className="space-y-2">
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {([
+                                  { id: 'clean' as OutlineMode, label: isAr ? 'نظيف' : 'Clean', hint: isAr ? 'خطوط رفيعة متساوية - الأفضل للصور' : 'Thin even lines - best for photos' },
+                                  { id: 'bold' as OutlineMode, label: isAr ? 'عريض' : 'Bold', hint: isAr ? 'خطوط أعرض للتلوين' : 'Thicker strokes' },
+                                  { id: 'none' as OutlineMode, label: isAr ? 'بدون فلتر' : 'As-is', hint: isAr ? 'استخدام الرسمة كما هي إن كانت خطوطًا جاهزة' : 'Use the artwork unchanged' },
+                                ]).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    title={opt.hint}
+                                    onClick={() => {
+                                      setOutlineMode(opt.id);
+                                      updatePageParam({ outlineMode: opt.id });
+                                    }}
+                                    className={`py-1.5 text-[10px] font-bold rounded-lg border transition ${
+                                      outlineMode === opt.id
+                                        ? 'bg-amber-500 text-slate-950 border-amber-600 font-extrabold'
+                                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+
+                              {outlineMode === 'none' ? (
+                                <p className="text-[10px] text-amber-800 font-semibold leading-relaxed">
+                                  {isAr
+                                    ? 'الرسمة تُطبع كما رفعتها بدون أي فلتر - مناسب للرسومات المفرغة الجاهزة.'
+                                    : 'The artwork prints exactly as uploaded, with no filter.'}
+                                </p>
+                              ) : (
+                              <>
                               <div className="flex justify-between items-center text-[11px] font-bold text-amber-900">
                                 <span className="font-mono text-xs bg-amber-100 text-amber-900 px-2 py-0.5 rounded font-extrabold">{outlineThreshold}</span>
                                 <span>{isAr ? 'سماكة ووضوح خطوط الرسم الأسود:' : 'Line Thickness & Sensitivity:'}</span>
@@ -2118,6 +2063,8 @@ export default function SimpleWorkspaceView() {
                                 <span>{isAr ? 'خطوط عريضة بارزة (100)' : 'Thick Bold Lines'}</span>
                                 <span>{isAr ? 'خطوط دقيقة (5)' : 'Fine Detail Lines'}</span>
                               </div>
+                              </>
+                              )}
                             </div>
                           )}
                         </div>

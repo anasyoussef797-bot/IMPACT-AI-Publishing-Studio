@@ -48,6 +48,8 @@ export interface BookMetadata {
   institutionLogoUrl?: string;
   nurseryLogoUrl?: string;
   paperSize?: 'A4' | 'A3' | 'Letter' | 'Custom';
+  printMarginMm?: number; // inner print margin in mm, used by preview, print and PDF export
+  fullBleed?: boolean; // trim-to-edge printing: artwork runs past the page edge with a bleed allowance
   designMode?: 'coloring' | 'fullcolor';
   customDimensions?: {
     width: number;
@@ -196,6 +198,7 @@ export interface Page {
   showColoringActivityBox?: boolean; // optional bottom practice box
   fullBleedImage?: boolean; // whether image takes 100% full page without inner padding
   outlineThreshold?: number; // Line sensitivity / threshold for black line outline (5 - 100)
+  outlineMode?: 'clean' | 'bold' | 'none'; // clean = thin even line art, bold = thicker strokes, none = use artwork as uploaded
   showColorGuide?: boolean; // Show mini colored reference model thumbnail in top right
   colorGuideSize?: 'small' | 'medium' | 'large'; // Size of mini colored reference model
   colorGuidePosition?: 'top-right' | 'top-left'; // Position of mini colored reference model

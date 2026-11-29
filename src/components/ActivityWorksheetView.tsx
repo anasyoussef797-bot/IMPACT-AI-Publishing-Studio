@@ -1,4 +1,5 @@
 import React from 'react';
+import { TracingRow } from './TracingRow';
 import { ActivityWorksheetConfig, ActivityBlock } from '../types';
 import { Pencil, Search, Link as LinkIcon, MessageSquare, Star, Sparkles, Hash, Palette } from 'lucide-react';
 
@@ -171,11 +172,9 @@ export const ActivityWorksheetView: React.FC<Props> = ({ config, isAr = true }) 
                         className="max-w-full object-contain opacity-80 filter grayscale"
                       />
                     ) : (
-                      <div className="text-center">
-                        <span className="text-xl font-mono font-extrabold tracking-widest text-slate-400 border-b-2 border-dashed border-slate-400 pb-0.5">
-                          {block.tracingText || 'أ أ أ'}
-                        </span>
-                        <p className="text-[9px] text-slate-400 font-semibold mt-0.5">تتبع الحرف / الشكل</p>
+                      <div className="w-full">
+                        <TracingRow text={block.tracingText || 'أ'} copies={2} fontSize={64} />
+                        <p className="text-[9px] text-slate-400 font-semibold mt-0.5 text-center">تتبع الحرف / الشكل</p>
                       </div>
                     )}
                   </div>

@@ -11,6 +11,7 @@ import { motion } from 'motion/react';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { generateColoringOutline, applyRedactionsToImage } from '../utils/imageOutline';
+import { buildTracingSvgMarkup } from '../utils/tracing';
 
 export default function BookDoneView() {
   const { t, isRtl, uiLanguage } = useTranslation();
@@ -247,10 +248,8 @@ export default function BookDoneView() {
           ${(p.showColoringActivityBox || (p.activity && p.activity.type === 'tracing')) ? `
             <div style="width: 92%; border: 2.5px dashed #0f172a; border-radius: 14px; padding: 8px 16px; background: #f8fafc; margin-top: 6px;">
               <span style="font-size: 11px; font-weight: 800; color: #0f172a; display: block; margin-bottom: 2px;">✍️ ${isAr ? 'تتبع خطوط الحرف ولونه:' : 'Trace lines & color:'}</span>
-              <div style="display: flex; justify-content: center; align-items: center; gap: 32px; font-family: monospace;">
-                <span style="font-size: 46px; font-weight: 900; color: #1e293b; text-decoration: line-through;">${p.activity?.contentData?.character || 'أ'}</span>
-                <span style="font-size: 46px; font-weight: 900; color: #94a3b8; text-decoration: line-through;">${p.activity?.contentData?.character || 'أ'}</span>
-                <span style="font-size: 46px; font-weight: 900; color: #cbd5e1; text-decoration: line-through;">${p.activity?.contentData?.character || 'أ'}</span>
+              <div style="width: 100%;">
+                ${buildTracingSvgMarkup(p.activity?.contentData?.character || 'أ', { fontSize: 72, copies: 3 })}
               </div>
             </div>
           ` : ''}
